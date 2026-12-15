@@ -33,6 +33,8 @@ Two small agents in [agents/](../agents/) take part. The **coordinator** takes y
 
 **5. Researcher summarizes.** The researcher asks Haiku, through the gateway, for a short answer with doc links. This cost is recorded under `researcher-agent`.
 
+The researcher is autonomous by default, so steps 4 and 5 actually repeat in a loop: Haiku sees the tools the gateway offers, picks one or more calls, reads the results, and decides whether to search again, read a page or answer. It may take 1 to 5 turns. With `--scripted`, it does exactly one search and one summary, as drawn.
+
 ![Step 5: Researcher summarizes](images/a2a/diagrams/flow-5.svg)
 
 **6. Return the task.** The researcher answers the `message/send` with a task marked `completed`, carrying the answer. If the gateway had blocked one of its calls, the task would say `failed`.
@@ -95,9 +97,16 @@ agent's side of the conversation:
 | --- | --- |
 | `A2A  agent card requested` | the coordinator's discovery call reached it through the gateway |
 | `A2A  message/send received` | the research request arrived |
-| `MCP  search_vantage via gateway` | it searched the docs with its own key, through `/mcp` |
-| `LLM  claude-haiku-5-5 via gateway` | it summarized the excerpts with its own key |
+| `MCP  tools the gateway offers: ...` | the only tools Haiku can choose from: the gateway lists just the two it allows |
+| `LLM  ... turn N via gateway: deciding what to do` | each model turn, with its own key |
+| `MCP  claude-haiku-5-5 chose ...` | a tool call the model chose, and its input, through `/mcp` |
+| `tool returned an error ...` | the tool ran but failed (for example a bad command); the model sees the error and tries again |
+| `LLM  ... wrote the answer after N turn(s)` | the model decided it had enough |
 | `A2A  task completed` | it returned the answer as an A2A task |
+
+The screenshot above is from the earlier scripted version, so its researcher lines are shorter.
+Each run differs, because the model chooses its own steps. For the same steps every time, run
+`./demo-a2a.sh --scripted "..."`.
 
 The researcher has no provider key and no direct link to the docs server: all it has is the
 gateway address and its own virtual key.
@@ -138,6 +147,13 @@ word, the way a careless agent might pass along user data:
 ![The researcher's task comes back failed with a 403 from the gateway](images/a2a/06-pii.png)
 
 ![The A2A message passes, the docs search is masked, and the Haiku call is blocked](images/a2a/diagrams/email-guardrails.svg)
+
+The autonomous researcher sends the question to Haiku first, so it's blocked at its first
+turn, before any search. To see both layers below, run it with fixed steps instead:
+
+```bash
+./demo-a2a.sh --scripted --direct "My email is test@example.invalid - how do budgets work?"
+```
 
 Two layers catch it:
 

@@ -18,7 +18,7 @@ Not affiliated with agentgateway, Anthropic or Vantage. Nothing here is producti
 | Two Claude models | `llm.models` in [config.yaml](config.yaml) |
 | One virtual key for every client | `llm.policies.apiKey` and `mcp.policies.apiKey`, `mode: strict`; only the SHA-256 hash is in config |
 | Read-only docs MCP | `mcpAuthorization` allows `search_vantage` and `query_docs_filesystem_vantage`, nothing else |
-| PII guardrails | built-in regex detectors (email, phone, card, SSN, SIN) reject the request or reply |
+| PII guardrails | built-in regex detectors reject a request or reply with an email, card, SSN or SIN, and mask phone numbers |
 | Analytics and logs with cost | SQLite database outside the repo; metadata only, prompts are not stored |
 | Email masking for MCP | `mcpGuardrails` CEL processors replace emails in tool inputs with `[EMAIL]` |
 | Agent-to-agent (A2A) | a `routes` entry with the `a2a` policy and its own key list; see [the A2A demo](#agent-to-agent-demo) |
@@ -205,17 +205,19 @@ Two small agents talk to each other over [A2A](https://github.com/a2aproject/A2A
 ```text
  you ─▶ Coordinator ──A2A──▶ gateway /agents/researcher ──▶ Docs Researcher (127.0.0.1:9101)
           │                                                   │
-          ├─ LLM: Sonnet plans + writes the answer ──▶ gateway ◀─ LLM: Haiku summarizes
+          ├─ LLM: Sonnet plans + writes the answer ──▶ gateway ◀─ LLM: Haiku decides each step
           │                                                   │
-          │                                    gateway /mcp ◀─ MCP: search_vantage
+          │                                    gateway /mcp ◀─ MCP: the docs tools it chooses
           ▼
    every call is logged with the calling agent's name, tokens and cost
 ```
 
 - [agents/coordinator.py](agents/coordinator.py) plans a research request, finds the
   researcher from its agent card, delegates over A2A (`message/send`), and writes the answer.
-- [agents/researcher.py](agents/researcher.py) is an A2A server (protocol v0.3, JSON-RPC). It
-  searches the docs over MCP and answers with Haiku.
+- [agents/researcher.py](agents/researcher.py) is an A2A server (protocol v0.3, JSON-RPC) and
+  an **autonomous** agent: Haiku gets the docs tools the gateway offers and decides itself what
+  to search and read, for up to 5 turns, then answers. `--scripted` switches it to fixed steps
+  (one search, one summary) for a predictable run.
 - Both are Python standard library only (3.9+), so there is nothing to install. Each agent
   has **its own virtual key**, created by `run.sh`.
 - The gateway side is one route (UI: **Traffic > Routes**) with the `a2a` and `apiKey` policies:
@@ -232,7 +234,7 @@ With the gateway running (`./run.sh`), in a second terminal:
 [coordinator] 1. Planning with claude-sonnet-5-5 (LLM via gateway)
     research request: Find the official Vantage documentation on connecting the Vantage MCP server to Claude ...
 [coordinator] 2. Discovering the researcher (A2A agent card via gateway)
-    Docs Researcher: Searches the public Vantage documentation and answers with cited links.
+    Docs Researcher: Researches the public Vantage documentation, choosing its own searches, and answers with cited links.
     card url (rewritten by the gateway): http://127.0.0.1:4000/agents/researcher
 [coordinator] 3. Delegating to the researcher (A2A message/send via gateway)
     task 6e614a55: completed
@@ -242,12 +244,17 @@ With the gateway running (`./run.sh`), in a second terminal:
 ========================================================================
 --- researcher agent, this run ---
 [researcher] A2A  message/send received: 'Find the official Vantage documentation ...'
-[researcher] MCP  search_vantage via gateway: ...
-[researcher] LLM  claude-haiku-5-5 via gateway (59019 chars of excerpts)
+[researcher] MCP  tools the gateway offers: search_vantage, query_docs_filesystem_vantage
+[researcher] LLM  claude-haiku-5-5 turn 1 via gateway: deciding what to do
+[researcher] MCP  claude-haiku-5-5 chose search_vantage {"query": "..."}
+[researcher] LLM  claude-haiku-5-5 turn 2 via gateway: deciding what to do
+[researcher] MCP  claude-haiku-5-5 chose query_docs_filesystem_vantage {"command": "cat /vantage_mcp.mdx"}
+[researcher] LLM  claude-haiku-5-5 turn 3 via gateway: deciding what to do
+[researcher] LLM  claude-haiku-5-5 wrote the answer after 3 turn(s)
 [researcher] A2A  task completed
 ```
 
-Ask your own question with `./demo-a2a.sh "How do budgets work?"`. A run costs about 1–2 cents (two Sonnet calls and one Haiku call).
+Ask your own question with `./demo-a2a.sh "How do budgets work?"`. A run costs about 1–2 cents (two Sonnet calls, and a few Haiku turns at about a tenth of a cent each). Each run differs, because the researcher chooses its own steps; add `--scripted` for the same steps every time.
 
 **Step-by-step with screenshots:** [docs/a2a-walkthrough.md](docs/a2a-walkthrough.md)
 
@@ -259,7 +266,8 @@ Ask your own question with `./demo-a2a.sh "How do budgets work?"`. A run costs a
 | `./demo-a2a.sh --as researcher "..."` | 401 at step 2 | the A2A route only accepts the coordinator's key (and your local key) |
 | `./demo-a2a.sh --no-key "..."` | 401 at step 2 | `apiKey` `mode: strict` on the route |
 | `./demo-a2a.sh "my email is a@b.example ..."` | 403 at step 1 | LLM guardrail stops the coordinator's own model call |
-| `./demo-a2a.sh --direct "my email is a@b.example ..."` | researcher's task comes back `failed` (403) | the question goes straight to the other agent; its docs search gets `[EMAIL]` instead of the address, and its model call is blocked |
+| `./demo-a2a.sh --direct "my email is a@b.example ..."` | researcher's task comes back `failed` (403) | the question goes straight to the other agent, and its first model turn is blocked |
+| `./demo-a2a.sh --scripted --direct "my email is a@b.example ..."` | same, one step later | the scripted researcher searches first: its docs search gets `[EMAIL]` instead of the address, then its model call is blocked |
 | UI **Logs** / **Analytics**, filter or group by user | `coordinator-agent` vs `researcher-agent` calls, tokens, cost | each agent has its own key, and its metadata names the user |
 
 The gateway log (`~/.local/state/agentgateway-demo/gateway.log`) also records each A2A call
@@ -310,7 +318,10 @@ a2a.result.kind=task a2a.task.state=completed agentgateway.user="coordinator-age
 - The admin UI has no login. It is safe only because it listens on loopback.
 - In UI mode the Anthropic key is stored in the local SQLite database
   (`~/.local/state/agentgateway-demo/`, mode 700). `./run.sh --reset` deletes it.
-- Guardrails are simple regex detectors: a seatbelt, not data loss prevention.
+- Guardrails are simple regex detectors: a seatbelt, not data loss prevention. They also misfire:
+  the built-in phone pattern matches dates like `2024-01-01`, which appear in docs examples,
+  so phone numbers are masked rather than rejected. Otherwise the autonomous researcher fails
+  whenever it reads such a page.
 - The researcher listens on `127.0.0.1:9101`. Another local process could call it directly and
   skip the gateway; the demo relies on loopback only, not on a gateway-only credential.
 - The MCP mask only covers email addresses in the two docs tools' inputs. Model calls are

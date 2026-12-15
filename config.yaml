@@ -63,24 +63,31 @@ llm:
       allowMethods:
       - GET
       - POST
-    # PII guardrails (added in the UI earlier): reject requests and responses
-    # that contain these built-in patterns.
+    # PII guardrails on requests and responses. Phone numbers are masked, not rejected:
+    # the built-in phone pattern also matches dates such as 2024-01-01 in docs excerpts,
+    # which would otherwise fail an agent that reads raw docs. Everything else is rejected.
     guardrails:
       request:
+      - regex:
+          action: mask
+          rules:
+          - builtin: phoneNumber
       - regex:
           action: reject
           rules:
           - builtin: email
-          - builtin: phoneNumber
           - builtin: creditCard
           - builtin: ssn
           - builtin: caSin
       response:
       - regex:
+          action: mask
+          rules:
+          - builtin: phoneNumber
+      - regex:
           action: reject
           rules:
           - builtin: email
-          - builtin: phoneNumber
           - builtin: creditCard
           - builtin: ssn
           - builtin: caSin

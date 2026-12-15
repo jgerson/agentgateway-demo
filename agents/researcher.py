@@ -1,8 +1,13 @@
 """Docs Researcher: a small A2A agent (JSON-RPC, A2A v0.3).
 
-It answers questions about the public Vantage docs. For each request it:
-  1. searches the docs with the MCP tool search_vantage  (through the gateway)
-  2. writes an answer from those excerpts with Claude Haiku (through the gateway)
+It answers questions about the public Vantage docs. Two modes:
+
+  autonomous (default)  Haiku gets the docs tools the gateway offers and decides itself
+                        what to search and read, in a loop of up to MAX_STEPS model turns.
+  scripted              fixed steps: one search_vantage call, then one Haiku summary.
+                        Set RESEARCHER_MODE=scripted (./demo-a2a.sh --scripted does this).
+
+Every model and tool call goes through the gateway.
 
 It listens on 127.0.0.1:9101 and is meant to be reached through agentgateway at
 http://127.0.0.1:4000/agents/researcher (see the `routes` section of config.yaml).
@@ -19,18 +24,21 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gateway import GatewayError, McpClient, ask_claude, load_key  # noqa: E402
+from gateway import GatewayError, McpClient, ask_claude, claude_turn, load_key  # noqa: E402
 
 HOST, PORT = "127.0.0.1", int(os.environ.get("RESEARCHER_PORT", "9101"))
 BASE_PATH = "/agents/researcher"
 MODEL = os.environ.get("RESEARCHER_MODEL", "claude-haiku-5-5")
+MODE = os.environ.get("RESEARCHER_MODE", "autonomous")
+MAX_STEPS = int(os.environ.get("RESEARCHER_MAX_STEPS", "5"))
+RESULT_CHARS = 12000  # per tool result handed to the model, to keep cost down
 KEY = load_key("researcher")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
 AGENT_CARD = {
     "protocolVersion": "0.3.0",
     "name": "Docs Researcher",
-    "description": "Searches the public Vantage documentation and answers with cited links.",
+    "description": "Researches the public Vantage documentation, choosing its own searches, and answers with cited links.",
     # agentgateway rewrites this URL to its own address when the card is fetched through it.
     "url": "http://%s:%d%s" % (HOST, PORT, BASE_PATH),
     "preferredTransport": "JSONRPC",
@@ -58,16 +66,78 @@ def log(msg):
     print("[researcher] " + msg, flush=True)
 
 
-def research(question):
-    log("MCP  search_vantage via gateway: %r" % question[:80])
-    if EMAIL.search(question):
-        # This log shows the query as the agent sends it. The gateway's mcpGuardrails
+AUTONOMOUS_SYSTEM = (
+    "You are a documentation researcher with tools to search and read the public Vantage "
+    "docs. Decide yourself what to search and read. Use as few tool calls as you need "
+    "(usually 1 to 3). Then answer only from what the tools returned. Be concise: at most "
+    "8 bullet points or short steps. After each fact, cite the doc link it came from in "
+    "parentheses. If the docs don't answer the question, say so."
+)
+
+
+def note_email(text):
+    if EMAIL.search(text):
+        # This log shows the input as the agent sends it. The gateway's mcpGuardrails
         # (config.yaml) replace the address with [EMAIL] before it reaches the docs server.
         log("     note: the gateway masks the email as [EMAIL] before the search leaves")
+
+
+def research(question):
+    return research_scripted(question) if MODE == "scripted" else research_autonomous(question)
+
+
+def research_scripted(question):
+    log("MCP  search_vantage via gateway: %r" % question[:80])
+    note_email(question)
     docs = McpClient(KEY).connect().call_tool("search_vantage", {"query": question})
     log("LLM  %s via gateway (%d chars of excerpts)" % (MODEL, len(docs)))
-    prompt = "Question: %s\n\nDocumentation excerpts:\n%s" % (question, docs[:12000])
+    prompt = "Question: %s\n\nDocumentation excerpts:\n%s" % (question, docs[:RESULT_CHARS])
     return ask_claude(KEY, MODEL, SYSTEM, prompt)
+
+
+def research_autonomous(question):
+    mcp = McpClient(KEY).connect()
+    tools = mcp.tool_defs()
+    log("MCP  tools the gateway offers: %s" % ", ".join(t["name"] for t in tools))
+    messages = [{"role": "user", "content": question}]
+    for turn in range(1, MAX_STEPS + 2):
+        last = turn > MAX_STEPS
+        if last:
+            log("LLM  step limit (%d) reached: asking %s to answer now" % (MAX_STEPS, MODEL))
+        else:
+            log("LLM  %s turn %d via gateway: deciding what to do" % (MODEL, turn))
+        reply = claude_turn(KEY, MODEL, AUTONOMOUS_SYSTEM, messages, tools,
+                            tool_choice={"type": "none"} if last else None)
+        messages.append({"role": "assistant", "content": reply["content"]})
+        calls = [b for b in reply["content"] if b.get("type") == "tool_use"]
+        if reply.get("stop_reason") != "tool_use" or not calls:
+            text = "".join(b.get("text", "") for b in reply["content"] if b.get("type") == "text")
+            if not text.strip():
+                raise GatewayError(200, "model returned no text (stop_reason=%s)" % reply.get("stop_reason"))
+            log("LLM  %s wrote the answer after %d turn(s)" % (MODEL, turn))
+            return text
+        results = []
+        for call in calls:
+            args = call.get("input") or {}
+            shown = json.dumps(args)
+            log("MCP  %s chose %s %s" % (MODEL, call["name"], shown[:70] + ("..." if len(shown) > 70 else "")))
+            note_email(shown)
+            try:
+                out = mcp.call_tool(call["name"], args)
+                results.append({"type": "tool_result", "tool_use_id": call["id"],
+                                "content": out[:RESULT_CHARS] or "(no results)"})
+                log("     %d chars back" % len(out))
+            except GatewayError as e:
+                first_line = str(e.detail).strip().splitlines()[0][:90]
+                if e.status == 200:  # the tool ran but failed; the model sees the error and adapts
+                    log("     tool returned an error (%s); the model will see it and adjust" % first_line)
+                else:  # the gateway itself said no
+                    log("     gateway refused the call: HTTP %s %s" % (e.status, first_line))
+                results.append({"type": "tool_result", "tool_use_id": call["id"],
+                                "content": "Error: %s" % e, "is_error": True})
+        if turn == MAX_STEPS:
+            results.append({"type": "text", "text": "Step limit reached. Answer now with what you have."})
+        messages.append({"role": "user", "content": results})
 
 
 def now():
@@ -145,7 +215,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     server = ThreadingHTTPServer((HOST, PORT), Handler)
-    log("listening on http://%s:%d%s (reach it through the gateway at /agents/researcher)" % (HOST, PORT, BASE_PATH))
+    log("listening on http://%s:%d%s, %s mode (reach it through the gateway at /agents/researcher)" % (HOST, PORT, BASE_PATH, MODE))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

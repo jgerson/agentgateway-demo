@@ -23,6 +23,7 @@ Everything below shows one part of that sentence. If you run short on time, keep
 | Data rules apply between agents, not just at the edge | Segment 5 |
 | Cost and logs are per agent, with no extra code in the agents | Segments 6 and 7 |
 | Rules live in gateway config, not in agent code | Segment 4 (same code, different key) |
+| An autonomous agent can only choose from what the gateway allows | Segment 3 (the researcher's tool choices) |
 
 ## Before the audience arrives (10 minutes ahead)
 
@@ -40,6 +41,10 @@ Everything below shows one part of that sentence. If you run short on time, keep
 7. Close anything that shows keys: the `secrets/` folder, your shell history, your password manager.
 
 Each full run costs about 1–2 cents in API usage.
+
+**The researcher is autonomous:** it decides its own searches, so each run looks a little
+different and takes 15–25 seconds. If anything misbehaves live, add `--scripted` to any
+command below: the researcher then does exactly one search and one summary, every time.
 
 ## Segment 1: The setup (1 minute)
 
@@ -74,10 +79,13 @@ Each full run costs about 1–2 cents in API usage.
 3. **Delegating:** "It sends the work with the A2A method `message/send`. Task comes back `completed`."
 4. **The answer:** "Sonnet writes it from the researcher's findings, with doc links."
 
-Then scroll to `--- researcher agent, this run ---`:
-- "The researcher searched the docs over MCP and summarized with Haiku. Same gateway, but with its own key."
+Then scroll to `--- researcher agent, this run ---`. This is the autonomous part:
+- Point at `tools the gateway offers`: "The researcher is a real agent. Haiku decides what to do, but it can only choose from the tools the gateway lists, and the gateway only lists two read-only ones."
+- Point at each `chose ...` line: "Nobody wrote these searches. The model picked them, read the results and decided what to look at next." If a `tool returned an error` line appears, say: "It made a mistake, saw the error and corrected itself."
+- Point at `wrote the answer after N turn(s)`: "It decided when it had enough. There's a cap of 5 turns, so it can't loop forever."
+- "Every one of those choices went through the gateway with the researcher's own key."
 
-**Key line:** "One question: four model calls, one docs search, two agent-to-agent calls. Every one went through the gateway and is tied to the agent that made it."
+**Key line:** "You can't predict which calls an autonomous agent will make. That's why the controls sit in the gateway: every call it chose went through the gateway and is tied to the agent that made it."
 
 ## Segment 4: Access control (1 minute)
 
@@ -95,18 +103,25 @@ Then scroll to `--- researcher agent, this run ---`:
 
 ## Segment 5: Guardrails between agents (2 minutes)
 
+Use `--scripted` here. The autonomous researcher sends the question to its model first, so it's
+blocked straight away and you never see the masking. The scripted one searches first, which
+shows both layers.
+
 **Do:**
 
 ```bash
-./demo-a2a.sh --direct "My email is test@example.invalid - how do budgets work?"
+./demo-a2a.sh --scripted --direct "My email is test@example.invalid - how do budgets work?"
 ```
 
-**Say first:** "`--direct` makes the coordinator pass the user's message along word for word, like a careless agent would."
+**Say first:** "`--direct` makes the coordinator pass the user's message along word for word, like a careless agent would. I'm switching the researcher to fixed steps so we can see each layer."
 
 **Point out:**
 - Task comes back `failed` with a **403**.
 - In the researcher's lines: the search went out, with the note that the gateway masks the email as `[EMAIL]`. "The public docs server never saw the address."
 - `FAIL gateway answered 403`: "The model call with the email was blocked outright."
+
+**Optional:** run it without `--scripted`. The researcher fails at its first turn: "An
+autonomous agent never even got the chance to choose a tool."
 
 **Be ready for:** "But the researcher's log shows the email." The log records the query
 as the agent sent it; the gateway masks it after that. And yes, the researcher did receive
@@ -149,7 +164,8 @@ Times are in UTC.
 | --- | --- |
 | Do the agents need changes to work with the gateway? | No. They only need the gateway's address and a key. Rules, logging and cost tracking are all in the gateway. |
 | Could the coordinator call port 9101 directly? | On this laptop, yes: it's a demo on one machine. In a real setup the agent would only be reachable from the gateway's network. The card rewrite means a well-behaved client never learns the direct address. |
-| Are these real autonomous agents? | No. Each follows fixed steps in code, and the models only write text. A framework agent that chooses its own tools would work through the same gateway in the same way. |
+| Are these real autonomous agents? | The researcher is: Haiku chooses its own tool calls in a loop, capped at 5 turns. The coordinator follows fixed steps, to keep the story easy to follow. Neither needed any gateway changes to become autonomous. |
+| Did anything change in the gateway for autonomy? | One thing. The phone number detector matched dates like `2024-01-01` in docs the agent read, and failed its runs. Phone numbers are now masked instead of rejected. A good example of why guardrails need tuning once agents choose what they read. |
 | Which A2A version? | v0.3, JSON-RPC, `message/send`. The gateway also handles v1.0 agent cards. |
 | What does a run cost? | About 1–2 cents. |
 | Is this production-ready? | No. It's a local demo: loopback only, keys in local files, no TLS. |
@@ -161,7 +177,8 @@ Times are in UTC.
 | `gateway is not running` | Start `./run.sh` in terminal 1. |
 | 401 on the main run | Keys changed since the gateway started. Restart `./run.sh`. |
 | `environment variable not found` in the gateway output | Same: restart `./run.sh`. |
-| Very slow or timeouts | The Anthropic API or the docs server is slow. Run it again, or present from the [walkthrough](a2a-walkthrough.md) screenshots. |
+| Very slow or timeouts | The Anthropic API or the docs server is slow. Run it again with `--scripted`, or present from the [walkthrough](a2a-walkthrough.md) screenshots. |
+| The researcher wanders or gives a weak answer | Run it again, or add `--scripted`. |
 | Analytics is empty | Runs from this session haven't arrived yet. Refresh, or widen the time range. |
 | Anything else | `./verify.sh` shows which part is broken. |
 

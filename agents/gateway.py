@@ -80,6 +80,20 @@ def ask_claude(key, model, system, prompt, max_tokens=4000):
     return text
 
 
+def claude_turn(key, model, system, messages, tools=None, tool_choice=None, max_tokens=4000):
+    """One Messages API turn with tools, through the gateway. Returns the whole reply,
+    so the caller can run any tool_use blocks and continue the conversation."""
+    payload = {"model": model, "max_tokens": max_tokens, "system": system, "messages": messages}
+    if tools:
+        payload["tools"] = tools
+    if tool_choice:
+        payload["tool_choice"] = tool_choice
+    status, _, body = _request("POST", GATEWAY + "/v1/messages", key, payload)
+    if status != 200:
+        raise GatewayError(status, _detail(body))
+    return json.loads(body)
+
+
 # --- MCP ---------------------------------------------------------------------
 
 class McpClient:
@@ -131,6 +145,14 @@ class McpClient:
 
     def list_tools(self):
         return [t["name"] for t in self._rpc("tools/list")["tools"]]
+
+    def tool_defs(self):
+        """The tools the gateway offers, as Anthropic tool definitions. The gateway only
+        lists the tools its mcpAuthorization rule allows, so the model can't see others."""
+        return [
+            {"name": t["name"], "description": t.get("description", ""), "input_schema": t["inputSchema"]}
+            for t in self._rpc("tools/list")["tools"]
+        ]
 
     def call_tool(self, name, arguments):
         result = self._rpc("tools/call", {"name": name, "arguments": arguments})
