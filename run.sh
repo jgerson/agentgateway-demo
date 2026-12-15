@@ -55,9 +55,18 @@ fi
 if [[ ! -s "$SESSION_KEY_FILE" ]]; then
   openssl rand -hex 32 > "$SESSION_KEY_FILE"
 fi
+# Each demo agent (agents/) gets its own key, so logs and costs show which agent did what.
+for agent in coordinator researcher; do
+  if [[ ! -s "$SECRETS_DIR/$agent-key" ]]; then
+    printf 'vk-%s-%s' "$agent" "$(openssl rand -hex 24)" > "$SECRETS_DIR/$agent-key"
+  fi
+done
 
+key_hash() { echo "sha256:$(shasum -a 256 "$1" | cut -d' ' -f1)"; }
 export AGW_STATE_DIR
-export AGW_VIRTUAL_KEY_HASH="sha256:$(shasum -a 256 "$VIRTUAL_KEY_FILE" | cut -d' ' -f1)"
+export AGW_VIRTUAL_KEY_HASH="$(key_hash "$VIRTUAL_KEY_FILE")"
+export AGW_COORDINATOR_KEY_HASH="$(key_hash "$SECRETS_DIR/coordinator-key")"
+export AGW_RESEARCHER_KEY_HASH="$(key_hash "$SECRETS_DIR/researcher-key")"
 export SESSION_KEY="$(tr -d '\n' < "$SESSION_KEY_FILE")"
 
 if [[ "$MODE" == env ]]; then
@@ -83,6 +92,7 @@ cat <<EOF
 agentgateway ($MODE mode, $(basename "$CONFIG"))
   LLM API   http://127.0.0.1:4000/v1/messages and /v1/chat/completions
   MCP       http://127.0.0.1:4000/mcp
+  A2A       http://127.0.0.1:4000/agents/researcher   (start it with ./demo-a2a.sh)
   UI        http://localhost:15000/ui
   Auth      Authorization: Bearer <virtual key>   (./run.sh --copy-key)
 EOF

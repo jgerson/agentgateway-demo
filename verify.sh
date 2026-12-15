@@ -32,4 +32,13 @@ tools="$(curl "${mcp[@]}" -H "$AUTH" -H "mcp-session-id: $session" -d '{"jsonrpc
   | sed -n 's/^data: //p' | grep -oE '"name":"[a-z_]+"' | sort | tr '\n' ' ')"
 check "MCP tools limited to read-only" '"name":"query_docs_filesystem_vantage" "name":"search_vantage" ' "$tools"
 
+card="$BASE/agents/researcher/.well-known/agent-card.json"
+check "A2A without key is rejected" 401 "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$card")"
+if curl -s -o /dev/null -m 2 "http://127.0.0.1:${RESEARCHER_PORT:-9101}/agents/researcher/.well-known/agent-card.json"; then
+  url="$(curl -s -m 10 "$card" -H "$AUTH" | grep -oE '"url":"[^"]+"')"
+  check "A2A agent card URL rewritten to the gateway" "\"url\":\"$BASE/agents/researcher\"" "$url"
+else
+  echo "SKIP  A2A agent card (researcher not running; ./demo-a2a.sh starts it)"
+fi
+
 exit $fail
