@@ -11,16 +11,7 @@ Not affiliated with agentgateway, Anthropic or Vantage. Nothing here is producti
 
 ## What you get
 
-```text
-  your tools ──Bearer <virtual key>──▶ 127.0.0.1:4000 ─┬─▶ /v1/messages, /v1/chat/completions ──▶ Anthropic API
-  (curl, SDKs, Claude Code,                            │     models: claude-haiku-5-5, claude-sonnet-5-5
-   containers)                                         │     PII guardrails on prompts and replies
-                                                       ├─▶ /mcp ──▶ https://docs.vantage.sh/mcp
-                                                       │     only 2 read-only tools allowed, emails masked
-                                                       └─▶ /agents/researcher ──▶ Docs Researcher agent (A2A)
-                                                             only the coordinator agent may call it
-  you (browser) ──▶ localhost:15000/ui   admin UI, analytics, logs (loopback only)
-```
+![Architecture: your tools and two agents call one local agentgateway, which routes LLM, MCP and A2A traffic and logs every call](docs/images/architecture.svg)
 
 | Feature | How |
 | --- | --- |
