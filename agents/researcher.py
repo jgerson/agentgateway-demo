@@ -13,6 +13,7 @@ Run:  python3 agents/researcher.py
 import datetime
 import json
 import os
+import re
 import sys
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,6 +25,7 @@ HOST, PORT = "127.0.0.1", int(os.environ.get("RESEARCHER_PORT", "9101"))
 BASE_PATH = "/agents/researcher"
 MODEL = os.environ.get("RESEARCHER_MODEL", "claude-haiku-5-5")
 KEY = load_key("researcher")
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
 AGENT_CARD = {
     "protocolVersion": "0.3.0",
@@ -58,6 +60,10 @@ def log(msg):
 
 def research(question):
     log("MCP  search_vantage via gateway: %r" % question[:80])
+    if EMAIL.search(question):
+        # This log shows the query as the agent sends it. The gateway's mcpGuardrails
+        # (config.yaml) replace the address with [EMAIL] before it reaches the docs server.
+        log("     note: the gateway masks the email as [EMAIL] before the search leaves")
     docs = McpClient(KEY).connect().call_tool("search_vantage", {"query": question})
     log("LLM  %s via gateway (%d chars of excerpts)" % (MODEL, len(docs)))
     prompt = "Question: %s\n\nDocumentation excerpts:\n%s" % (question, docs[:12000])
