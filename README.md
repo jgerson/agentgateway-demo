@@ -196,7 +196,8 @@ The gateway binds to `127.0.0.1`, so it is reachable only from the same machine:
 
 ## Agent-to-agent demo
 
-> New to it? Follow the [screenshot walkthrough](docs/a2a-walkthrough.md).
+> New to it? Follow the [screenshot walkthrough](docs/a2a-walkthrough.md). Presenting it?
+> Use the [demo script](docs/demo-script.md).
 
 Two small agents talk to each other over [A2A](https://github.com/a2aproject/A2A), and
 **every hop goes through the gateway**: agent to agent, agent to model, agent to tool.
@@ -297,7 +298,8 @@ a2a.result.kind=task a2a.task.state=completed agentgateway.user="coordinator-age
 | [run.sh](run.sh) | Generates local keys, sets variables, validates, starts |
 | [verify.sh](verify.sh) | End-to-end checks against the running gateway |
 | [demo-a2a.sh](demo-a2a.sh) | Starts the researcher agent and runs the coordinator |
-| [docs/a2a-walkthrough.md](docs/a2a-walkthrough.md) | Step-by-step A2A demo with screenshots |
+| [docs/a2a-walkthrough.md](docs/a2a-walkthrough.md) | Step-by-step A2A demo with screenshots and diagrams |
+| [docs/demo-script.md](docs/demo-script.md) | Presenter's script for the A2A demo: what to show and say |
 | [agents/](agents/) | The two A2A demo agents and a tiny LLM/MCP/A2A client (`gateway.py`) |
 | [.githooks/pre-commit](.githooks/pre-commit) | Blocks commits that look like they contain keys |
 

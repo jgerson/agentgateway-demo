@@ -5,19 +5,43 @@ screenshot at each step. Every screenshot comes from a real run of this repo: ag
 v1.8.1 on macOS, with the env-var setup from the README. Home folder paths are shortened
 to `~`.
 
-```text
- you ─▶ Coordinator ──A2A──▶ gateway /agents/researcher ──▶ Docs Researcher (127.0.0.1:9101)
-          │                                                   │
-          ├─ LLM: Sonnet plans + writes the answer ──▶ gateway ◀─ LLM: Haiku summarizes
-          │                                                   │
-          │                                    gateway /mcp ◀─ MCP: search_vantage
-          ▼
-   every call is logged with the calling agent's name, tokens and cost
-```
+Want to rehearse a live demo? See the [demo script](demo-script.md).
 
 **Before you start:** complete steps 1–3 of the README ("Step by step"), so you have
 agentgateway installed, this repo cloned, and an Anthropic API key. You also need
 `python3` (3.9 or newer, which comes with the macOS developer tools). Nothing else to install.
+
+## How the two agents talk
+
+Two small agents in [agents/](../agents/) take part. The **coordinator** takes your question and writes the answer; the **researcher** searches the docs. They never connect directly: every call, between them or out to a model or the docs, goes through the gateway with the caller's own key. Dashed arrows are replies.
+
+**1. Plan the request.** The coordinator asks Sonnet, through the gateway, to turn your question into one short research request. The gateway checks the coordinator's key and the email filter.
+
+![Step 1: Plan the request](images/a2a/diagrams/flow-1.svg)
+
+**2. Find the researcher.** The coordinator fetches the researcher's agent card: its name, skills and address. The researcher says it lives on port 9101; the gateway rewrites that to its own address, so from now on the coordinator only knows the gateway.
+
+![Step 2: Find the researcher](images/a2a/diagrams/flow-2.svg)
+
+**3. Hand over the work.** The coordinator sends the request with the A2A method `message/send`. Only the coordinator's key may call this route.
+
+![Step 3: Hand over the work](images/a2a/diagrams/flow-3.svg)
+
+**4. Researcher searches the docs.** Now the researcher works, with its own key. Its MCP call `search_vantage` goes through the gateway, which allows only two read-only tools and masks email addresses.
+
+![Step 4: Researcher searches the docs](images/a2a/diagrams/flow-4.svg)
+
+**5. Researcher summarizes.** The researcher asks Haiku, through the gateway, for a short answer with doc links. This cost is recorded under `researcher-agent`.
+
+![Step 5: Researcher summarizes](images/a2a/diagrams/flow-5.svg)
+
+**6. Return the task.** The researcher answers the `message/send` with a task marked `completed`, carrying the answer. If the gateway had blocked one of its calls, the task would say `failed`.
+
+![Step 6: Return the task](images/a2a/diagrams/flow-6.svg)
+
+**7. Write the final answer.** The coordinator gives the findings to Sonnet, which writes the answer you see. In total: 4 model calls, 1 docs search and 2 agent-to-agent calls, all through the gateway.
+
+![Step 7: Write the final answer](images/a2a/diagrams/flow-7.svg)
 
 ## 1. Start the gateway
 
@@ -98,6 +122,10 @@ Both get **401** at step 2. The researcher's own key is valid for models and MCP
 not on the A2A route's list. `(nothing: no request reached the researcher)` shows the gateway
 rejected the call before it reached the agent.
 
+The rules behind this, set per route in `config.yaml`:
+
+![Who may call what: only the coordinator key may call the researcher](images/a2a/diagrams/access.svg)
+
 ## 6. Show guardrails between agents
 
 `--direct` skips the planning step and forwards your question to the researcher word for
@@ -109,15 +137,20 @@ word, the way a careless agent might pass along user data:
 
 ![The researcher's task comes back failed with a 403 from the gateway](images/a2a/06-pii.png)
 
+![The A2A message passes, the docs search is masked, and the Haiku call is blocked](images/a2a/diagrams/email-guardrails.svg)
+
 Two layers catch it:
 
 1. **MCP (masking):** the researcher's docs search goes out with `[EMAIL]` in place of the
    address. The `mcpGuardrails` rule in `config.yaml` rewrites tool inputs before they leave
-   the gateway. The researcher's own log shows the query *as it sent it*. The public docs
+   the gateway. The researcher's own log shows the query *as it sent it*, followed by a note that the gateway masks it. The public docs
    server never receives the address.
 2. **LLM (blocking):** the researcher's Haiku call contains the address, so the gateway
    rejects it with **403**. The researcher reports the A2A task as `failed`, and the
    coordinator stops.
+
+One gap: the A2A route itself has no email filter, so the researcher does receive the raw
+address. You could add a guardrail to that route too.
 
 Without `--direct` (just `./demo-a2a.sh "My email is ..."`), the coordinator's own Sonnet
 call is blocked at step 1 instead.
