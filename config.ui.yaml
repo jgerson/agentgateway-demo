@@ -7,6 +7,7 @@
 #
 # This file holds no secrets. run.sh supplies every value below that starts with $:
 #   AGW_VIRTUAL_KEY_HASH  sha256 of the local virtual key (key file lives outside the repo)
+#   AGW_COORDINATOR_KEY_HASH, AGW_RESEARCHER_KEY_HASH  sha256 of each demo agent's own key
 #   AGW_STATE_DIR         directory for the analytics/logs database (outside the repo)
 #   SESSION_KEY           MCP session encryption key (read by agentgateway directly)
 #
@@ -37,6 +38,14 @@ llm:
         metadata:
           name: local-client
           user: local-client
+      - keyHash: ${AGW_COORDINATOR_KEY_HASH}
+        metadata:
+          name: coordinator-agent
+          user: coordinator-agent
+      - keyHash: ${AGW_RESEARCHER_KEY_HASH}
+        metadata:
+          name: researcher-agent
+          user: researcher-agent
     # Lets the UI's Chat Playground call the gateway from the browser.
     cors:
       allowOrigins:
@@ -83,11 +92,43 @@ mcp:
         metadata:
           name: local-client
           user: local-client
+      - keyHash: ${AGW_COORDINATOR_KEY_HASH}
+        metadata:
+          name: coordinator-agent
+          user: coordinator-agent
+      - keyHash: ${AGW_RESEARCHER_KEY_HASH}
+        metadata:
+          name: researcher-agent
+          user: researcher-agent
     # Only the read-only tools; submit_feedback and any new tools stay hidden.
     mcpAuthorization:
       rules:
       - allow: 'mcp.tool.name == "search_vantage"'
       - allow: 'mcp.tool.name == "query_docs_filesystem_vantage"'
+    # Mask email addresses in tool inputs before they leave for the public docs server.
+    # (Model calls have their own PII guardrails under llm.policies.)
+    mcpGuardrails:
+      processors:
+      - kind: expression
+        methods:
+          tools/call: request
+        condition: >-
+          mcp.params.name == 'search_vantage' &&
+          has(mcp.params.arguments) && has(mcp.params.arguments.query)
+        transform: >-
+          mcp.params.with(p, p.merge({'arguments': p.arguments.merge({
+            'query': p.arguments.query.regexReplaceAll(
+              '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}', '[EMAIL]')})}))
+      - kind: expression
+        methods:
+          tools/call: request
+        condition: >-
+          mcp.params.name == 'query_docs_filesystem_vantage' &&
+          has(mcp.params.arguments) && has(mcp.params.arguments.command)
+        transform: >-
+          mcp.params.with(p, p.merge({'arguments': p.arguments.merge({
+            'command': p.arguments.command.regexReplaceAll(
+              '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}', '[EMAIL]')})}))
     cors:
       allowOrigins:
       - http://localhost:15000
@@ -98,3 +139,29 @@ mcp:
       allowMethods:
       - GET
       - POST
+
+# Agent-to-agent (A2A): the Docs Researcher agent (agents/researcher.py) listens on
+# 127.0.0.1:9101 and is published here at /agents/researcher. The a2a policy logs
+# each JSON-RPC method and task state, and rewrites the agent card's URL to point
+# at the gateway. Only the coordinator agent (and your local key) may call it.
+routes:
+- name: researcher-agent
+  gateways: [default]
+  matches:
+  - path:
+      pathPrefix: /agents/researcher
+  policies:
+    a2a: {}
+    apiKey:
+      mode: strict
+      keys:
+      - keyHash: ${AGW_COORDINATOR_KEY_HASH}
+        metadata:
+          name: coordinator-agent
+          user: coordinator-agent
+      - keyHash: ${AGW_VIRTUAL_KEY_HASH}
+        metadata:
+          name: local-client
+          user: local-client
+  backends:
+  - host: 127.0.0.1:9101

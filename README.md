@@ -15,8 +15,10 @@ Not affiliated with agentgateway, Anthropic or Vantage. Nothing here is producti
   your tools ──Bearer <virtual key>──▶ 127.0.0.1:4000 ─┬─▶ /v1/messages, /v1/chat/completions ──▶ Anthropic API
   (curl, SDKs, Claude Code,                            │     models: claude-haiku-5-5, claude-sonnet-5-5
    containers)                                         │     PII guardrails on prompts and replies
-                                                       └─▶ /mcp ──▶ https://docs.vantage.sh/mcp
-                                                             only 2 read-only tools allowed
+                                                       ├─▶ /mcp ──▶ https://docs.vantage.sh/mcp
+                                                       │     only 2 read-only tools allowed, emails masked
+                                                       └─▶ /agents/researcher ──▶ Docs Researcher agent (A2A)
+                                                             only the coordinator agent may call it
   you (browser) ──▶ localhost:15000/ui   admin UI, analytics, logs (loopback only)
 ```
 
@@ -27,6 +29,8 @@ Not affiliated with agentgateway, Anthropic or Vantage. Nothing here is producti
 | Read-only docs MCP | `mcpAuthorization` allows `search_vantage` and `query_docs_filesystem_vantage`, nothing else |
 | PII guardrails | built-in regex detectors (email, phone, card, SSN, SIN) reject the request or reply |
 | Analytics and logs with cost | SQLite database outside the repo; metadata only, prompts are not stored |
+| Email masking for MCP | `mcpGuardrails` CEL processors replace emails in tool inputs with `[EMAIL]` |
+| Agent-to-agent (A2A) | a `routes` entry with the `a2a` policy and its own key list; see [the A2A demo](#agent-to-agent-demo) |
 | Local only | gateway on `127.0.0.1:4000`, UI on `localhost:15000` |
 
 ## No secrets in this repo
@@ -38,10 +42,11 @@ Everything secret or generated lives **outside** the repo:
 | Anthropic API key | your shell (`ANTHROPIC_API_KEY`), or the UI database in `--ui` mode | you |
 | Virtual key (raw) | `~/.config/agentgateway-demo/secrets/virtual-key` (mode 600) | `run.sh`, first run |
 | Session key for MCP | `~/.config/agentgateway-demo/secrets/session-key` (mode 600) | `run.sh`, first run |
+| Demo agents' keys | `~/.config/agentgateway-demo/secrets/{coordinator,researcher}-key` (mode 600) | `run.sh`, first run |
 | Analytics DB, gateway log | `~/.local/state/agentgateway-demo/` (mode 700) | agentgateway |
 
 The configs only reference variables (`$ANTHROPIC_API_KEY`, `${AGW_VIRTUAL_KEY_HASH}`,
-`${AGW_STATE_DIR}`), which `run.sh` sets at start-up. The UI runs read-only in env mode, so
+`${AGW_COORDINATOR_KEY_HASH}`, `${AGW_RESEARCHER_KEY_HASH}`, `${AGW_STATE_DIR}`), which `run.sh` sets at start-up. The UI runs read-only in env mode, so
 it can't write a key back into the file. `.gitignore` and a pre-commit hook in
 [.githooks/](.githooks/pre-commit) act as a second line of defense:
 
@@ -198,6 +203,84 @@ The gateway binds to `127.0.0.1`, so it is reachable only from the same machine:
 - **Other machines:** out of scope. Exposing it would need a non-loopback `bindAddress`,
   TLS and a firewall. Keep the UI on loopback.
 
+## Agent-to-agent demo
+
+> New to it? Follow the [screenshot walkthrough](docs/a2a-walkthrough.md).
+
+Two small agents talk to each other over [A2A](https://github.com/a2aproject/A2A), and
+**every hop goes through the gateway**: agent to agent, agent to model, agent to tool.
+
+```text
+ you ─▶ Coordinator ──A2A──▶ gateway /agents/researcher ──▶ Docs Researcher (127.0.0.1:9101)
+          │                                                   │
+          ├─ LLM: Sonnet plans + writes the answer ──▶ gateway ◀─ LLM: Haiku summarizes
+          │                                                   │
+          │                                    gateway /mcp ◀─ MCP: search_vantage
+          ▼
+   every call is logged with the calling agent's name, tokens and cost
+```
+
+- [agents/coordinator.py](agents/coordinator.py) plans a research request, finds the
+  researcher from its agent card, delegates over A2A (`message/send`), and writes the answer.
+- [agents/researcher.py](agents/researcher.py) is an A2A server (protocol v0.3, JSON-RPC). It
+  searches the docs over MCP and answers with Haiku.
+- Both are Python standard library only (3.9+), so there is nothing to install. Each agent
+  has **its own virtual key**, created by `run.sh`.
+- The gateway side is one route (UI: **Traffic > Routes**) with the `a2a` and `apiKey` policies:
+
+![The researcher-agent route in the UI](docs/images/a2a/02-route.png)
+
+With the gateway running (`./run.sh`), in a second terminal:
+
+```bash
+./demo-a2a.sh
+```
+
+```text
+[coordinator] 1. Planning with claude-sonnet-5-5 (LLM via gateway)
+    research request: Find the official Vantage documentation on connecting the Vantage MCP server to Claude ...
+[coordinator] 2. Discovering the researcher (A2A agent card via gateway)
+    Docs Researcher: Searches the public Vantage documentation and answers with cited links.
+    card url (rewritten by the gateway): http://127.0.0.1:4000/agents/researcher
+[coordinator] 3. Delegating to the researcher (A2A message/send via gateway)
+    task 6e614a55: completed
+[coordinator] 4. Writing the answer with claude-sonnet-5-5 (LLM via gateway)
+========================================================================
+<answer with doc links>
+========================================================================
+--- researcher agent, this run ---
+[researcher] A2A  message/send received: 'Find the official Vantage documentation ...'
+[researcher] MCP  search_vantage via gateway: ...
+[researcher] LLM  claude-haiku-5-5 via gateway (59019 chars of excerpts)
+[researcher] A2A  task completed
+```
+
+Ask your own question with `./demo-a2a.sh "How do budgets work?"`. A run costs about 1–2 cents (two Sonnet calls and one Haiku call).
+
+**Step-by-step with screenshots:** [docs/a2a-walkthrough.md](docs/a2a-walkthrough.md)
+
+### Things to show
+
+| Try | What happens | Why |
+| --- | --- | --- |
+| `./demo-a2a.sh` | the whole chain works; the card's `url` points at the gateway, not port 9101 | `a2a: {}` route policy rewrites the agent card |
+| `./demo-a2a.sh --as researcher "..."` | 401 at step 2 | the A2A route only accepts the coordinator's key (and your local key) |
+| `./demo-a2a.sh --no-key "..."` | 401 at step 2 | `apiKey` `mode: strict` on the route |
+| `./demo-a2a.sh "my email is a@b.example ..."` | 403 at step 1 | LLM guardrail stops the coordinator's own model call |
+| `./demo-a2a.sh --direct "my email is a@b.example ..."` | researcher's task comes back `failed` (403) | the question goes straight to the other agent; its docs search gets `[EMAIL]` instead of the address, and its model call is blocked |
+| UI **Logs** / **Analytics**, filter or group by user | `coordinator-agent` vs `researcher-agent` calls, tokens, cost | each agent has its own key, and its metadata names the user |
+
+The gateway log (`~/.local/state/agentgateway-demo/gateway.log`) also records each A2A call
+with `protocol=a2a`, `a2a.method`, `a2a.task.state` and the calling agent. `./demo-a2a.sh --log`
+shows them as a table. A raw entry looks like this:
+
+```text
+http.path=/agents/researcher http.status=200 protocol=a2a a2a.method=message/send
+a2a.result.kind=task a2a.task.state=completed agentgateway.user="coordinator-agent"
+```
+
+`./verify.sh` also checks the A2A route (401 without a key, and the card rewrite when the researcher is running).
+
 ## Day-to-day
 
 | Task | Command |
@@ -206,6 +289,8 @@ The gateway binds to `127.0.0.1`, so it is reachable only from the same machine:
 | Start (key in UI) | `./run.sh --ui` |
 | Copy the virtual key | `./run.sh --copy-key` |
 | Check | `./verify.sh [model]` |
+| Agent-to-agent demo | `./demo-a2a.sh ["question"]` |
+| Recent A2A calls | `./demo-a2a.sh --log [N]` |
 | Stop | Ctrl-C in the `run.sh` terminal |
 | Rotate the virtual key | `rm ~/.config/agentgateway-demo/secrets/virtual-key`, then restart |
 | Wipe everything local | `./run.sh --reset` |
@@ -220,6 +305,9 @@ The gateway binds to `127.0.0.1`, so it is reachable only from the same machine:
 | [config.ui.yaml](config.ui.yaml) | UI mode: same policies, no models; hybrid storage |
 | [run.sh](run.sh) | Generates local keys, sets variables, validates, starts |
 | [verify.sh](verify.sh) | End-to-end checks against the running gateway |
+| [demo-a2a.sh](demo-a2a.sh) | Starts the researcher agent and runs the coordinator |
+| [docs/a2a-walkthrough.md](docs/a2a-walkthrough.md) | Step-by-step A2A demo with screenshots |
+| [agents/](agents/) | The two A2A demo agents and a tiny LLM/MCP/A2A client (`gateway.py`) |
 | [.githooks/pre-commit](.githooks/pre-commit) | Blocks commits that look like they contain keys |
 
 ## Known limits
@@ -230,3 +318,9 @@ The gateway binds to `127.0.0.1`, so it is reachable only from the same machine:
 - In UI mode the Anthropic key is stored in the local SQLite database
   (`~/.local/state/agentgateway-demo/`, mode 700). `./run.sh --reset` deletes it.
 - Guardrails are simple regex detectors: a seatbelt, not data loss prevention.
+- The researcher listens on `127.0.0.1:9101`. Another local process could call it directly and
+  skip the gateway; the demo relies on loopback only, not on a gateway-only credential.
+- The MCP mask only covers email addresses in the two docs tools' inputs. Model calls are
+  covered by the broader LLM guardrails.
+- Adding a new `${VARIABLE}` to the config needs a restart through `run.sh`. Until then the
+  running gateway keeps its last good config and logs `environment variable not found`.
