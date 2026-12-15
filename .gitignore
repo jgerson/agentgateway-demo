@@ -1,0 +1,12 @@
+# Secrets and runtime data must never be committed. run.sh keeps them outside
+# the repo; these patterns are a second line of defense.
+secrets/
+*.key
+*.env
+.env*
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.bak*
+.DS_Store

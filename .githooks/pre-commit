@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Block commits that contain credentials. Enable once per clone:
+#   git config core.hooksPath .githooks
+set -euo pipefail
+
+pattern='sk-ant-[A-Za-z0-9_-]{8,}|vk-[a-z]+-[0-9a-f]{16,}|sha256:[0-9a-f]{64}|(^|[^0-9a-f])[0-9a-f]{64}([^0-9a-f]|$)|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+
+if git diff --cached --no-color -U0 --diff-filter=ACMR | grep -E '^\+' | grep -qE "$pattern"; then
+  echo "pre-commit: staged changes look like they contain a credential (API key, virtual key, key hash or session key)." >&2
+  echo "pre-commit: remove it, or move it to ~/.config/agentgateway-demo/secrets/, then commit again." >&2
+  exit 1
+fi
+
+for f in $(git diff --cached --name-only --diff-filter=ACMR); do
+  case "$f" in
+    *.db|*.db-wal|*.db-shm|*.log|*.key|*.env|secrets/*)
+      echo "pre-commit: refusing to commit $f (runtime data or secret file)." >&2
+      exit 1 ;;
+  esac
+done

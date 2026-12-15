@@ -1,0 +1,108 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+#
+# Target: OSS agentgateway | standalone configuration | native binary | v1.8.1
+# Mode: provider key from the ANTHROPIC_API_KEY environment variable (default).
+#
+# This file holds no secrets. run.sh supplies every value below that starts with $:
+#   ANTHROPIC_API_KEY     Anthropic API key, from your shell (never written to disk)
+#   AGW_VIRTUAL_KEY_HASH  sha256 of the local virtual key (key file lives outside the repo)
+#   AGW_STATE_DIR         directory for the analytics/logs database (outside the repo)
+#   SESSION_KEY           MCP session encryption key (read by agentgateway directly)
+#
+# Keep config.yaml and config.ui.yaml in sync except for `storage` and `llm.models`.
+
+config:
+  database:
+    url: sqlite://${AGW_STATE_DIR}/data.db
+  storage:
+    # The UI can view this config but never writes to it.
+    mode: readOnly
+
+gateways:
+  default:
+    # Loopback only: reachable from this machine, not from the network.
+    port: 4000
+    bindAddress: 127.0.0.1
+
+llm:
+  models:
+  - name: claude-haiku-5-5
+    provider: anthropic
+    params:
+      model: claude-haiku-5-5
+      apiKey: "$ANTHROPIC_API_KEY"
+  - name: claude-sonnet-5-5
+    provider: anthropic
+    params:
+      model: claude-sonnet-5-5
+      apiKey: "$ANTHROPIC_API_KEY"
+  policies:
+    # Every LLM request must carry the virtual key: Authorization: Bearer <key>
+    apiKey:
+      mode: strict
+      keys:
+      - keyHash: ${AGW_VIRTUAL_KEY_HASH}
+        metadata:
+          name: local-client
+          user: local-client
+    # Lets the UI's Chat Playground call the gateway from the browser.
+    cors:
+      allowOrigins:
+      - http://localhost:15000
+      allowHeaders:
+      - '*'
+      allowMethods:
+      - GET
+      - POST
+    # PII guardrails (added in the UI earlier): reject requests and responses
+    # that contain these built-in patterns.
+    guardrails:
+      request:
+      - regex:
+          action: reject
+          rules:
+          - builtin: email
+          - builtin: phoneNumber
+          - builtin: creditCard
+          - builtin: ssn
+          - builtin: caSin
+      response:
+      - regex:
+          action: reject
+          rules:
+          - builtin: email
+          - builtin: phoneNumber
+          - builtin: creditCard
+          - builtin: ssn
+          - builtin: caSin
+
+mcp:
+  gateways: default
+  targets:
+  # Public documentation MCP server (search only, no account needed).
+  - name: vantage-docs
+    mcp:
+      host: https://docs.vantage.sh/mcp
+  policies:
+    apiKey:
+      mode: strict
+      keys:
+      - keyHash: ${AGW_VIRTUAL_KEY_HASH}
+        metadata:
+          name: local-client
+          user: local-client
+    # Only the read-only tools; submit_feedback and any new tools stay hidden.
+    mcpAuthorization:
+      rules:
+      - allow: 'mcp.tool.name == "search_vantage"'
+      - allow: 'mcp.tool.name == "query_docs_filesystem_vantage"'
+    cors:
+      allowOrigins:
+      - http://localhost:15000
+      allowHeaders:
+      - '*'
+      exposeHeaders:
+      - Mcp-Session-Id
+      allowMethods:
+      - GET
+      - POST

@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Start a local agentgateway (OSS, standalone, native binary) from this repo.
+#
+#   ./run.sh              provider key from $ANTHROPIC_API_KEY (prompts, hidden, if unset)
+#   ./run.sh --ui         enter the provider key in the UI instead (hybrid storage)
+#   ./run.sh --copy-key   copy the local virtual key to the clipboard (macOS)
+#   ./run.sh --reset      delete local secrets and data (keeps the repo)
+#
+# Secrets and data live outside the repo:
+#   $AGW_CONFIG_DIR (default ~/.config/agentgateway-demo)       virtual key, session key
+#   $AGW_STATE_DIR  (default ~/.local/state/agentgateway-demo)  analytics/logs DB, gateway log
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AGW_CONFIG_DIR="${AGW_CONFIG_DIR:-$HOME/.config/agentgateway-demo}"
+AGW_STATE_DIR="${AGW_STATE_DIR:-$HOME/.local/state/agentgateway-demo}"
+SECRETS_DIR="$AGW_CONFIG_DIR/secrets"
+VIRTUAL_KEY_FILE="$SECRETS_DIR/virtual-key"
+SESSION_KEY_FILE="$SECRETS_DIR/session-key"
+
+die() { echo "run.sh: $*" >&2; exit 1; }
+
+case "${1:-}" in
+  "" ) MODE=env ;;
+  --ui ) MODE=ui ;;
+  --copy-key )
+    [[ -s "$VIRTUAL_KEY_FILE" ]] || die "no virtual key yet; run ./run.sh first"
+    command -v pbcopy >/dev/null || die "pbcopy not found; the key is in $VIRTUAL_KEY_FILE"
+    tr -d '\n' < "$VIRTUAL_KEY_FILE" | pbcopy
+    echo "Virtual key copied to the clipboard."
+    exit 0 ;;
+  --reset )
+    echo "This deletes $AGW_CONFIG_DIR and $AGW_STATE_DIR (virtual key, session key, analytics, UI-added models)."
+    read -r -p "Type 'reset' to continue: " answer
+    [[ "$answer" == reset ]] || die "cancelled"
+    rm -rf "$AGW_CONFIG_DIR" "$AGW_STATE_DIR"
+    echo "Local secrets and data removed. Revoke any provider key you no longer use at console.anthropic.com."
+    exit 0 ;;
+  -h|--help ) sed -n '2,11p' "$0"; exit 0 ;;
+  * ) die "unknown option: $1 (see ./run.sh --help)" ;;
+esac
+
+command -v agentgateway >/dev/null || die "agentgateway not found on PATH; see https://agentgateway.dev/docs/standalone/latest/documentation/setup/install/binary/"
+
+# Private directories for secrets and data.
+umask 077
+mkdir -p "$SECRETS_DIR" "$AGW_STATE_DIR"
+chmod 700 "$AGW_CONFIG_DIR" "$SECRETS_DIR" "$AGW_STATE_DIR"
+
+# First run: generate the local virtual key and the MCP session key.
+if [[ ! -s "$VIRTUAL_KEY_FILE" ]]; then
+  printf 'vk-demo-%s' "$(openssl rand -hex 24)" > "$VIRTUAL_KEY_FILE"
+  echo "Created a virtual key in $VIRTUAL_KEY_FILE (use ./run.sh --copy-key)."
+fi
+if [[ ! -s "$SESSION_KEY_FILE" ]]; then
+  openssl rand -hex 32 > "$SESSION_KEY_FILE"
+fi
+
+export AGW_STATE_DIR
+export AGW_VIRTUAL_KEY_HASH="sha256:$(shasum -a 256 "$VIRTUAL_KEY_FILE" | cut -d' ' -f1)"
+export SESSION_KEY="$(tr -d '\n' < "$SESSION_KEY_FILE")"
+
+if [[ "$MODE" == env ]]; then
+  CONFIG="$REPO_DIR/config.yaml"
+  if [[ -z "${ANTHROPIC_API_KEY:-}" ]]; then
+    read -r -s -p "Anthropic API key (hidden; leave empty to enter it in the UI instead): " ANTHROPIC_API_KEY
+    echo
+    if [[ -z "$ANTHROPIC_API_KEY" ]]; then
+      MODE=ui
+    fi
+  fi
+  [[ "$MODE" == env ]] && export ANTHROPIC_API_KEY
+fi
+if [[ "$MODE" == ui ]]; then
+  CONFIG="$REPO_DIR/config.ui.yaml"
+  unset ANTHROPIC_API_KEY
+fi
+
+agentgateway --validate-only -f "$CONFIG" >/dev/null || die "configuration is invalid: $CONFIG"
+
+cat <<EOF
+
+agentgateway ($MODE mode, $(basename "$CONFIG"))
+  LLM API   http://127.0.0.1:4000/v1/messages and /v1/chat/completions
+  MCP       http://127.0.0.1:4000/mcp
+  UI        http://localhost:15000/ui
+  Auth      Authorization: Bearer <virtual key>   (./run.sh --copy-key)
+EOF
+[[ "$MODE" == ui ]] && echo "  Next      add the Claude models and your provider key in the UI: LLM > Models"
+echo "  Log       $AGW_STATE_DIR/gateway.log      Stop with Ctrl-C"
+echo
+
+agentgateway -f "$CONFIG" 2>&1 | tee -a "$AGW_STATE_DIR/gateway.log"
