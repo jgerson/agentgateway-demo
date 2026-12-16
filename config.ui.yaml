@@ -2,8 +2,8 @@
 #
 # Target: OSS agentgateway | standalone configuration | native binary | v1.8.1
 # Mode: provider key entered in the UI (./run.sh --ui).
-# Hybrid storage: models you add in the UI are saved to the local database
-# (outside the repo); this file is never modified.
+# The models and the provider key you add in the UI are saved to the working copy of
+# this file in AGW_STATE_DIR (outside the repo); this file itself is never modified.
 #
 # This file holds no secrets. run.sh supplies every value below that starts with $:
 #   AGW_VIRTUAL_KEY_HASH  sha256 of the local virtual key (key file lives outside the repo)
@@ -11,14 +11,15 @@
 #   AGW_STATE_DIR         directory for the analytics/logs database (outside the repo)
 #   SESSION_KEY           MCP session encryption key (read by agentgateway directly)
 #
-# Keep config.yaml and config.ui.yaml in sync except for `storage` and `llm.models`.
+# Keep config.yaml and config.ui.yaml in sync except for `llm.models`.
 
 config:
   database:
     url: sqlite://${AGW_STATE_DIR}/data.db
   storage:
-    # UI edits go to the database in AGW_STATE_DIR, never to this file.
-    mode: hybrid
+    # Everything is editable in the UI. run.sh runs the gateway on a copy of this file in
+    # AGW_STATE_DIR, and the UI saves changes to that copy, never to the repo.
+    mode: file
 
 gateways:
   default:

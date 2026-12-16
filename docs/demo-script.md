@@ -164,10 +164,11 @@ Times are in UTC.
 | --- | --- |
 | Do the agents need changes to work with the gateway? | No. They only need the gateway's address and a key. Rules, logging and cost tracking are all in the gateway. |
 | Could the coordinator call port 9101 directly? | On this laptop, yes: it's a demo on one machine. In a real setup the agent would only be reachable from the gateway's network. The card rewrite means a well-behaved client never learns the direct address. |
-| Are these real autonomous agents? | The researcher is: Haiku chooses its own tool calls in a loop, capped at 5 turns. The coordinator follows fixed steps, to keep the story easy to follow. Neither needed any gateway changes to become autonomous. |
+| Are these real autonomous agents? | The researcher is: Haiku chooses its own tool calls in a loop, capped at 5 turns. The coordinator follows fixed steps, to keep the story easy to follow. Making it autonomous changed only agent code, plus one guardrail setting (next row). |
 | Did anything change in the gateway for autonomy? | One thing. The phone number detector matched dates like `2024-01-01` in docs the agent read, and failed its runs. Phone numbers are now masked instead of rejected. A good example of why guardrails need tuning once agents choose what they read. |
 | Which A2A version? | v0.3, JSON-RPC, `message/send`. The gateway also handles v1.0 agent cards. |
 | What does a run cost? | About 1–2 cents. |
+| Can I change the rules without editing files? | Yes. Everything is editable in the UI, for example **LLM > Guardrails**. Changes apply at once and are saved to a working copy of the config outside the repo. |
 | Is this production-ready? | No. It's a local demo: loopback only, keys in local files, no TLS. |
 
 ## If something goes wrong

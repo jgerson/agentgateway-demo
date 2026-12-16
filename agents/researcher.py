@@ -38,7 +38,8 @@ EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 AGENT_CARD = {
     "protocolVersion": "0.3.0",
     "name": "Docs Researcher",
-    "description": "Researches the public Vantage documentation, choosing its own searches, and answers with cited links.",
+    "description": ("Searches the public Vantage documentation and answers with cited links." if MODE == "scripted"
+                    else "Researches the public Vantage documentation, choosing its own searches, and answers with cited links."),
     # agentgateway rewrites this URL to its own address when the card is fetched through it.
     "url": "http://%s:%d%s" % (HOST, PORT, BASE_PATH),
     "preferredTransport": "JSONRPC",

@@ -4,20 +4,21 @@
 # Mode: provider key from the ANTHROPIC_API_KEY environment variable (default).
 #
 # This file holds no secrets. run.sh supplies every value below that starts with $:
-#   ANTHROPIC_API_KEY     Anthropic API key, from your shell (never written to disk)
+#   ANTHROPIC_API_KEY     Anthropic API key, from your shell (not written to disk)
 #   AGW_VIRTUAL_KEY_HASH  sha256 of the local virtual key (key file lives outside the repo)
 #   AGW_COORDINATOR_KEY_HASH, AGW_RESEARCHER_KEY_HASH  sha256 of each demo agent's own key
 #   AGW_STATE_DIR         directory for the analytics/logs database (outside the repo)
 #   SESSION_KEY           MCP session encryption key (read by agentgateway directly)
 #
-# Keep config.yaml and config.ui.yaml in sync except for `storage` and `llm.models`.
+# Keep config.yaml and config.ui.yaml in sync except for `llm.models`.
 
 config:
   database:
     url: sqlite://${AGW_STATE_DIR}/data.db
   storage:
-    # The UI can view this config but never writes to it.
-    mode: readOnly
+    # Everything is editable in the UI. run.sh runs the gateway on a copy of this file in
+    # AGW_STATE_DIR, and the UI saves changes to that copy, never to the repo.
+    mode: file
 
 gateways:
   default:

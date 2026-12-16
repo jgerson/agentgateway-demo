@@ -41,7 +41,7 @@ The researcher is autonomous by default, so steps 4 and 5 actually repeat in a l
 
 ![Step 6: Return the task](images/a2a/diagrams/flow-6.svg)
 
-**7. Write the final answer.** The coordinator gives the findings to Sonnet, which writes the answer you see. In total: 4 model calls, 1 docs search and 2 agent-to-agent calls, all through the gateway.
+**7. Write the final answer.** The coordinator gives the findings to Sonnet, which writes the answer you see. In total, with `--scripted`: 4 model calls, 1 docs search and 2 agent-to-agent calls. The autonomous researcher adds a model turn and one or more tool calls for each extra step it takes. All of them go through the gateway.
 
 ![Step 7: Write the final answer](images/a2a/diagrams/flow-7.svg)
 
@@ -53,7 +53,9 @@ The researcher is autonomous by default, so steps 4 and 5 actually repeat in a l
 
 The first run creates three keys in `~/.config/agentgateway-demo/secrets/`: yours, the
 coordinator's and the researcher's. The startup message lists every endpoint, including
-the new **A2A** route. Leave this terminal open; everything else runs in a second terminal.
+the new **A2A** route. It also copies `config.yaml` to a working copy outside the repo, which
+is what the gateway runs and what the UI edits. Leave this terminal open; everything else
+runs in a second terminal.
 
 ![run.sh starting the gateway, listing the LLM, MCP, A2A and UI endpoints](images/a2a/01-run.png)
 
@@ -104,7 +106,6 @@ agent's side of the conversation:
 | `LLM  ... wrote the answer after N turn(s)` | the model decided it had enough |
 | `A2A  task completed` | it returned the answer as an A2A task |
 
-The screenshot above is from the earlier scripted version, so its researcher lines are shorter.
 Each run differs, because the model chooses its own steps. For the same steps every time, run
 `./demo-a2a.sh --scripted "..."`.
 
@@ -144,8 +145,6 @@ word, the way a careless agent might pass along user data:
 ./demo-a2a.sh --direct "My email is test@example.invalid - how do budgets work?"
 ```
 
-![The researcher's task comes back failed with a 403 from the gateway](images/a2a/06-pii.png)
-
 ![The A2A message passes, the docs search is masked, and the Haiku call is blocked](images/a2a/diagrams/email-guardrails.svg)
 
 The autonomous researcher sends the question to Haiku first, so it's blocked at its first
@@ -154,6 +153,8 @@ turn, before any search. To see both layers below, run it with fixed steps inste
 ```bash
 ./demo-a2a.sh --scripted --direct "My email is test@example.invalid - how do budgets work?"
 ```
+
+![The researcher's task searches with the email masked, then comes back failed with a 403 from the gateway](images/a2a/06-pii.png)
 
 Two layers catch it:
 

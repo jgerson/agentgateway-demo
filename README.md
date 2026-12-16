@@ -30,15 +30,16 @@ Everything secret or generated lives **outside** the repo:
 
 | What | Where | Created by |
 | --- | --- | --- |
-| Anthropic API key | your shell (`ANTHROPIC_API_KEY`), or the UI database in `--ui` mode | you |
+| Anthropic API key | your shell (`ANTHROPIC_API_KEY`), or the working config in `--ui` mode | you |
 | Virtual key (raw) | `~/.config/agentgateway-demo/secrets/virtual-key` (mode 600) | `run.sh`, first run |
 | Session key for MCP | `~/.config/agentgateway-demo/secrets/session-key` (mode 600) | `run.sh`, first run |
 | Demo agents' keys | `~/.config/agentgateway-demo/secrets/{coordinator,researcher}-key` (mode 600) | `run.sh`, first run |
+| Working config (what the UI edits) | `~/.local/state/agentgateway-demo/config.yaml` or `config.ui.yaml` (mode 600) | `run.sh`, copied from the repo |
 | Analytics DB, gateway log | `~/.local/state/agentgateway-demo/` (mode 700) | agentgateway |
 
 The configs only reference variables (`$ANTHROPIC_API_KEY`, `${AGW_VIRTUAL_KEY_HASH}`,
-`${AGW_COORDINATOR_KEY_HASH}`, `${AGW_RESEARCHER_KEY_HASH}`, `${AGW_STATE_DIR}`), which `run.sh` sets at start-up. The UI runs read-only in env mode, so
-it can't write a key back into the file. `.gitignore` and a pre-commit hook in
+`${AGW_COORDINATOR_KEY_HASH}`, `${AGW_RESEARCHER_KEY_HASH}`, `${AGW_STATE_DIR}`), which `run.sh` sets at start-up. The gateway runs on a **working copy** of the config outside
+the repo, so nothing saved in the UI, including a key typed into it, can reach the repo. `.gitignore` and a pre-commit hook in
 [.githooks/](.githooks/pre-commit) act as a second line of defense:
 
 ```bash
@@ -69,7 +70,7 @@ cd agentgateway-demo && git config core.hooksPath .githooks
 
 ### 3. Start, choosing where the Anthropic key comes from
 
-**Option A: environment variable** (config fully in git, UI read-only)
+**Option A: environment variable** (the key stays in your shell)
 
 ```bash
 export ANTHROPIC_API_KEY=...   # or leave it unset and run.sh will ask for it, hidden
@@ -95,10 +96,30 @@ Click **Add model** and enter, for each model:
 2. **Name** and **Model:** `claude-haiku-5-5` (then repeat for `claude-sonnet-5-5`)
 3. **API key:** your Anthropic key
 
-UI mode uses `hybrid` storage. Your models are saved in
-`~/.local/state/agentgateway-demo/data.db` and survive restarts, and the repo files are
-never changed. Everything else (virtual key, guardrails, MCP) still comes from
-[config.ui.yaml](config.ui.yaml) and can't be overridden from the UI.
+Your models and key are saved in the working config
+(`~/.local/state/agentgateway-demo/config.ui.yaml`, mode 600) and survive restarts. The repo
+files are never changed.
+
+### Editing in the UI
+
+Everything in the UI is editable in both modes: models, guardrails, virtual keys, MCP servers
+and policies, routes. Here's how it works:
+
+- On first start, `run.sh` copies [config.yaml](config.yaml) (or [config.ui.yaml](config.ui.yaml)
+  with `--ui`) to `~/.local/state/agentgateway-demo/`, and runs the gateway on that copy with
+  `storage: mode: file`.
+- When you save in the UI, the gateway writes the change into that copy and applies it at once.
+  It changes only the lines you edited, and keeps comments and `${...}` references.
+- Your edits survive restarts. If the repo's config changes (for example after `git pull`),
+  `run.sh` picks it up on the next start, unless the copy has UI edits. Then it keeps your
+  copy and tells you.
+
+```bash
+diff config.yaml ~/.local/state/agentgateway-demo/config.yaml   # what you changed in the UI
+./run.sh --reset-config                                         # start again from the repo's version
+```
+
+To keep a UI change for good, copy it into the repo's config file and commit it (never a key).
 
 Either way, `run.sh` prints the endpoints and keeps the gateway in the foreground. Stop it with Ctrl-C.
 
@@ -290,9 +311,12 @@ a2a.result.kind=task a2a.task.state=completed agentgateway.user="coordinator-age
 | Copy the virtual key | `./run.sh --copy-key` |
 | Check | `./verify.sh [model]` |
 | Agent-to-agent demo | `./demo-a2a.sh ["question"]` |
+| Same, researcher on fixed steps | `./demo-a2a.sh --scripted ["question"]` |
 | Recent A2A calls | `./demo-a2a.sh --log [N]` |
 | Stop | Ctrl-C in the `run.sh` terminal |
 | Rotate the virtual key | `rm ~/.config/agentgateway-demo/secrets/virtual-key`, then restart |
+| See your UI edits | `diff config.yaml ~/.local/state/agentgateway-demo/config.yaml` |
+| Drop your UI edits | `./run.sh --reset-config` (add `--ui` in UI mode) |
 | Wipe everything local | `./run.sh --reset` |
 
 `run.sh` honors `AGW_CONFIG_DIR` and `AGW_STATE_DIR` if you want the secrets or data somewhere else.
@@ -301,8 +325,8 @@ a2a.result.kind=task a2a.task.state=completed agentgateway.user="coordinator-age
 
 | File | Purpose |
 | --- | --- |
-| [config.yaml](config.yaml) | Env-var mode: provider key from `$ANTHROPIC_API_KEY`, UI read-only |
-| [config.ui.yaml](config.ui.yaml) | UI mode: same policies, no models; hybrid storage |
+| [config.yaml](config.yaml) | Env-var mode: provider key from `$ANTHROPIC_API_KEY`. The template for the working config |
+| [config.ui.yaml](config.ui.yaml) | UI mode: same policies, no models. The template for the UI-mode working config |
 | [run.sh](run.sh) | Generates local keys, sets variables, validates, starts |
 | [verify.sh](verify.sh) | End-to-end checks against the running gateway |
 | [demo-a2a.sh](demo-a2a.sh) | Starts the researcher agent and runs the coordinator |
@@ -315,9 +339,11 @@ a2a.result.kind=task a2a.task.state=completed agentgateway.user="coordinator-age
 
 - The metrics (`:15020`) and readiness (`:15021`) ports listen on all interfaces (agentgateway
   defaults). They expose no secrets, but you can block them with the macOS firewall.
-- The admin UI has no login. It is safe only because it listens on loopback.
-- In UI mode the Anthropic key is stored in the local SQLite database
-  (`~/.local/state/agentgateway-demo/`, mode 700). `./run.sh --reset` deletes it.
+- The admin UI has no login, and it can change the gateway's whole config. It is safe only
+  because it listens on loopback: anything running on this Mac can reach it.
+- In UI mode the Anthropic key is stored in the working config
+  (`~/.local/state/agentgateway-demo/config.ui.yaml`, mode 600). `./run.sh --reset` deletes it.
+- UI edits stay in the working copy; they never flow back to the repo on their own.
 - Guardrails are simple regex detectors: a seatbelt, not data loss prevention. They also misfire:
   the built-in phone pattern matches dates like `2024-01-01`, which appear in docs examples,
   so phone numbers are masked rather than rejected. Otherwise the autonomous researcher fails
@@ -326,5 +352,6 @@ a2a.result.kind=task a2a.task.state=completed agentgateway.user="coordinator-age
   skip the gateway; the demo relies on loopback only, not on a gateway-only credential.
 - The MCP mask only covers email addresses in the two docs tools' inputs. Model calls are
   covered by the broader LLM guardrails.
-- Adding a new `${VARIABLE}` to the config needs a restart through `run.sh`. Until then the
-  running gateway keeps its last good config and logs `environment variable not found`.
+- The gateway watches the working copy, not the repo file. After editing the repo's config,
+  restart `run.sh` to pick it up. A new `${VARIABLE}` also needs `run.sh` to set it; until then
+  the gateway keeps its last good config and logs `environment variable not found`.
